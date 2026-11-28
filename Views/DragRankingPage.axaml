@@ -1,0 +1,37 @@
+<ci:SettingsPageBase x:Class="ClassIsland.Plugin.DragClassDetector.Views.DragRankingPage"
+                    xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+                    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+                    xmlns:ci="http://classisland.tech/schemas/xaml/core"
+                    mc:Ignorable="d">
+    <ScrollViewer>
+        <StackPanel Margin="24,20,24,40" Spacing="12" MaxWidth="900" HorizontalAlignment="Left">
+
+            <Border Background="#15808080" CornerRadius="6" Padding="12">
+                <StackPanel Spacing="4">
+                    <TextBlock x:Name="StatusText" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="ScoreText" TextWrapping="Wrap" Opacity="0.75" FontSize="12"/>
+                </StackPanel>
+            </Border>
+
+            <StackPanel Orientation="Horizontal" Spacing="10">
+                <ComboBox x:Name="PeriodCombo" MinWidth="140"/>
+                <Button x:Name="RefreshButton" Content="刷新" Click="RefreshButton_OnClick"/>
+                <Button x:Name="ExportButton" Content="导出 CSV" Click="ExportButton_OnClick"/>
+                <TextBlock x:Name="ExportStatusText" VerticalAlignment="Center" Opacity="0.75" FontSize="12"/>
+            </StackPanel>
+
+            <TextBlock Text="按老师排行" FontSize="16" FontWeight="SemiBold" Margin="0,6,0,0"/>
+            <Border BorderBrush="#22808080" BorderThickness="1" CornerRadius="4">
+                <ListBox x:Name="RankingList" Height="230" Background="Transparent"/>
+            </Border>
+
+            <TextBlock Text="最近记录" FontSize="16" FontWeight="SemiBold" Margin="0,6,0,0"/>
+            <Border BorderBrush="#22808080" BorderThickness="1" CornerRadius="4">
+                <ListBox x:Name="RecentList" Height="270" Background="Transparent"/>
+            </Border>
+
+        </StackPanel>
+    </ScrollViewer>
+</ci:SettingsPageBase>

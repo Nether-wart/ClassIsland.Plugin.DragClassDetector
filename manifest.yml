@@ -1,0 +1,8 @@
+id: classisland.dragclass
+name: 拖堂检测
+description: 通过语音识别检测任课老师是否在下课后继续讲课（拖堂），支持按老师注册声纹、自动记录拖堂时长与排行榜。
+entranceAssembly: "ClassIsland.Plugin.DragClassDetector.dll"
+url: https://github.com/ClassIsland/ClassIsland
+apiVersion: 2.0.0.0
+version: 0.1.0.0
+author: ClassIsland

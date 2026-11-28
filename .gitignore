@@ -1,0 +1,74 @@
+## Build results
+[Dd]ebug/
+[Dd]ebugPublic/
+[Rr]elease/
+[Rr]eleases/
+x64/
+x86/
+bld/
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+
+## Visual Studio
+.vs/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.userprefs
+
+## Test results
+[Tt]est[Rr]esult*/
+[Bb]uild[Ll]og.*
+
+## .NET Core
+project.lock.json
+project.fragment.lock.json
+artifacts/
+
+## NuGet
+*.nupkg
+*.snupkg
+**/packages/*
+!**/packages/build/
+.nuget/
+
+## Environment
+.env
+
+## Code coverage
+*.coverage
+*.coveragexml
+CodeCoverage/
+
+## Logs and temp
+*.log
+*.tmp
+*.tmp_proj
+
+## ReSharper / Rider
+_ReSharper*/
+*.[Rr]e[Ss]harper
+*.DotSettings.user
+
+## VS Code
+.vscode/
+
+## Others
+*.pdb
+*.obj
+*.pch
+*.psess
+*.vsp
+*.vspx
+*.aps
+*.ncb
+*.opensdf
+*.sdf
+*.cachefile
+*.pidb
+*.svclog
+*.scc
+

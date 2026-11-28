@@ -1,0 +1,83 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFramework>net8.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <EnableDynamicLoading>true</EnableDynamicLoading>
+        <Configurations>Debug;Release;Debug_MSIX;Release_MSIX</Configurations>
+        <CreateCipx>true</CreateCipx>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <RootNamespace>ClassIsland.Plugin.DragClassDetector</RootNamespace>
+        <!-- 只在 Windows 上采集音频；插件本身仍以 net8.0 编译，运行时由宿主提供 Windows 运行时 -->
+        <NoWarn>$(NoWarn);CA1416;NU1701</NoWarn>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <!-- 关键：宿主已提供 ClassIsland.Core / Shared / PluginSdk 以及 Avalonia 等运行时资产，
+             绝不能复制进插件目录，否则插件 ALC 会加载第二份 Core，导致类型标识不一致、入口扫描失败，
+             同时会把各平台原生库（Skia/HarfBuzz/miniaudio…）全部塞进 .cipx -->
+        <ProjectReference Include="..\ClassIsland.PluginSdk\ClassIsland.PluginSdk.csproj" Private="false" ExcludeAssets="runtime;native" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Concentus" Version="2.2.3" />
+        <PackageReference Include="NAudio" Version="2.2.1" />
+        <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.10" />
+        <PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.2" />
+    </ItemGroup>
+
+    <PropertyGroup>
+        <!-- 模型目录：默认项目内的 models/，可用 -p:DragClassModelsDir=... 指向别处 -->
+        <DragClassModelsDir Condition="'$(DragClassModelsDir)' == ''">$(MSBuildProjectDirectory)\models</DragClassModelsDir>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <!-- 模型随插件一起分发（约 27MB），解包后位于插件目录的 models/；
+             用户在插件设置目录放置同名文件可覆盖内置模型 -->
+        <None Include="$(DragClassModelsDir)\*.onnx" Link="models\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <None Update="manifest.yml">
+            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        </None>
+        <None Update="README.md">
+            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        </None>
+    </ItemGroup>
+
+    <!-- 通过 ProjectReference 引用 SDK 时不会自动导入插件的打包/校验目标，这里显式导入 -->
+    <Import Project="..\ClassIsland.PluginSdk\ClassIsland.PluginSdk.targets" />
+
+    <!--
+      宿主已经提供了 ClassIsland.Core / Shared / Shared.IPC / Platforms.Abstractions，
+      而 ProjectReference 的传递引用会把这些程序集复制到插件输出目录。
+      插件 ALC 会优先从插件目录解析程序集，一旦出现第二份 Core，类型标识就会不一致，
+      导致 [PluginEntrance] 扫描失败。因此构建后必须把这些副本删掉。
+      同时把 NAudio / sherpa-onnx / SQLite 的全平台原生库裁剪到 win-x64，避免 .cipx 膨胀。
+    -->
+    <Target Name="PrunePluginOutput" AfterTargets="Build" BeforeTargets="CreateCipx">
+        <ItemGroup>
+            <RuntimesToDelete Include="$(OutputPath)runtimes\**\*" Exclude="$(OutputPath)runtimes\win-x64\**\*" />
+            <RuntimeDirsToDelete Include="$(OutputPath)runtimes\**" Exclude="$(OutputPath)runtimes\win-x64\**;$(OutputPath)runtimes\win-x64" />
+            <HostCopiesToDelete Include="$(OutputPath)ClassIsland.Core.dll" />
+            <HostCopiesToDelete Include="$(OutputPath)ClassIsland.Core.pdb" />
+            <HostCopiesToDelete Include="$(OutputPath)ClassIsland.Core.xml" />
+            <HostCopiesToDelete Include="$(OutputPath)ClassIsland.Shared.dll" />
+            <HostCopiesToDelete Include="$(OutputPath)ClassIsland.Shared.pdb" />
+            <HostCopiesToDelete Include="$(OutputPath)ClassIsland.Shared.xml" />
+            <HostCopiesToDelete Include="$(OutputPath)ClassIsland.Shared.IPC.dll" />
+            <HostCopiesToDelete Include="$(OutputPath)ClassIsland.Shared.IPC.pdb" />
+            <HostCopiesToDelete Include="$(OutputPath)ClassIsland.Shared.IPC.xml" />
+            <HostCopiesToDelete Include="$(OutputPath)ClassIsland.Platforms.Abstractions.dll" />
+            <HostCopiesToDelete Include="$(OutputPath)ClassIsland.Platforms.Abstractions.pdb" />
+            <HostCopiesToDelete Include="$(OutputPath)ClassIsland.Platforms.Abstractions.xml" />
+        </ItemGroup>
+        <Delete Files="@(RuntimesToDelete)" />
+        <RemoveDir Directories="@(RuntimeDirsToDelete)" />
+        <Delete Files="@(HostCopiesToDelete)" />
+        <Message Text="已裁剪插件输出：删除宿主程序集副本与非 win-x64 原生库" Importance="high" />
+    </Target>
+
+</Project>

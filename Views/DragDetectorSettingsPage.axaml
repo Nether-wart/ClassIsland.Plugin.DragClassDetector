@@ -1,0 +1,126 @@
+<ci:SettingsPageBase x:Class="ClassIsland.Plugin.DragClassDetector.Views.DragDetectorSettingsPage"
+                    xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+                    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+                    xmlns:ci="http://classisland.tech/schemas/xaml/core"
+                    mc:Ignorable="d">
+    <ScrollViewer>
+        <StackPanel Margin="24,20,24,40" Spacing="14" MaxWidth="860" HorizontalAlignment="Left">
+
+            <TextBlock TextWrapping="Wrap" Opacity="0.7"
+                       Text="在下课后继续采集麦克风音频，判断任课老师是否还在讲话。检测到拖堂达到设定时长后发出提醒，并把拖堂记录写入本地数据库。"/>
+
+            <Border Height="1" Background="#22808080" Margin="0,6"/>
+
+            <TextBlock Text="基本" FontSize="16" FontWeight="SemiBold"/>
+            <CheckBox x:Name="EnableCheckBox" Content="启用拖堂检测"/>
+
+            <TextBlock Text="采集设备（麦克风）" FontWeight="SemiBold" Margin="0,6,0,0"/>
+            <TextBlock TextWrapping="Wrap" Opacity="0.7" FontSize="12"
+                       Text="选择用于采集教室声音的录音设备。请选用能清晰拾取讲课语音的设备（例如接在录音/录播设备上的麦克风）。"/>
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                <ComboBox x:Name="MicrophoneComboBox" Grid.Column="0" HorizontalAlignment="Stretch"/>
+                <Button x:Name="RefreshDevicesButton" Grid.Column="1" Content="刷新设备" Click="RefreshDevicesButton_OnClick"/>
+                <Button x:Name="TestMicButton" Grid.Column="2" Content="测试 5 秒" Click="TestMicButton_OnClick"/>
+            </Grid>
+            <TextBlock x:Name="MicStatusText" TextWrapping="Wrap" Opacity="0.75" FontSize="12"/>
+
+            <Grid ColumnDefinitions="Auto,140" ColumnSpacing="10" Margin="0,4,0,0">
+                <TextBlock Grid.Column="0" Text="输入增益" VerticalAlignment="Center"/>
+                <NumericUpDown Grid.Column="1" x:Name="GainInput" Minimum="0.1" Maximum="8" Increment="0.1" FormatString="0.0"/>
+            </Grid>
+
+            <Border Height="1" Background="#22808080" Margin="0,6"/>
+
+            <TextBlock Text="声纹档案" FontSize="16" FontWeight="SemiBold"/>
+            <TextBlock TextWrapping="Wrap" Opacity="0.7" FontSize="12"
+                       Text="建立老师声纹后才能识别“是不是这位老师在说话”。可以现场录制 90 秒，也可以直接导入已有录音（支持 opus / wav / mp3 等，可多选合并）。"/>
+            <Grid ColumnDefinitions="110,*" ColumnSpacing="10">
+                <TextBlock Grid.Column="0" Text="老师姓名" VerticalAlignment="Center"/>
+                <TextBox Grid.Column="1" x:Name="TeacherNameBox" Watermark="例如：张老师"/>
+            </Grid>
+            <Grid ColumnDefinitions="110,*" ColumnSpacing="10">
+                <TextBlock Grid.Column="0" Text="任教学科" VerticalAlignment="Center"/>
+                <TextBox Grid.Column="1" x:Name="TeacherSubjectBox" Watermark="例如：数学（用于按当节课科目自动匹配）"/>
+            </Grid>
+            <StackPanel Orientation="Horizontal" Spacing="10">
+                <Button x:Name="RecordButton" Content="录制 90 秒声纹" Click="RecordButton_OnClick"/>
+                <Button x:Name="ImportWavButton" Content="从音频文件导入" Click="ImportWavButton_OnClick"/>
+                <Button x:Name="ReloadProfilesButton" Content="刷新档案" Click="ReloadProfilesButton_OnClick"/>
+            </StackPanel>
+            <TextBlock x:Name="RecordStatusText" TextWrapping="Wrap" Opacity="0.8" FontSize="12"/>
+
+            <TextBlock Text="已有档案（先在列表中选中，再重命名或移除）" Opacity="0.7" FontSize="12" Margin="0,4,0,0"/>
+            <Border BorderBrush="#22808080" BorderThickness="1" CornerRadius="4">
+                <ListBox x:Name="ProfileListBox" Height="108" Background="Transparent"
+                         SelectionChanged="ProfileListBox_OnSelectionChanged"/>
+            </Border>
+            <StackPanel Orientation="Horizontal" Spacing="10">
+                <Button x:Name="RenameProfileButton" Content="重命名 / 改科目" Click="RenameProfileButton_OnClick"/>
+                <Button x:Name="DeleteProfileButton" Content="移除档案" Click="DeleteProfileButton_OnClick"/>
+            </StackPanel>
+
+            <Border Height="1" Background="#22808080" Margin="0,6"/>
+
+            <TextBlock Text="目标老师" FontSize="16" FontWeight="SemiBold"/>
+            <ComboBox x:Name="TeacherComboBox" HorizontalAlignment="Left" MinWidth="240"/>
+            <CheckBox x:Name="AutoSelectCheckBox" Content="按当节课的科目教师自动切换档案"/>
+
+            <Border Height="1" Background="#22808080" Margin="0,6"/>
+            <TextBlock Text="判定参数" FontSize="16" FontWeight="SemiBold"/>
+
+            <Grid ColumnDefinitions="260,140" ColumnSpacing="10">
+                <TextBlock Grid.Column="0" Text="归一化分数阈值 z" VerticalAlignment="Center"/>
+                <NumericUpDown Grid.Column="1" x:Name="ThresholdInput" Minimum="1" Maximum="8" Increment="0.1" FormatString="0.00"/>
+            </Grid>
+            <Grid ColumnDefinitions="260,140" ColumnSpacing="10">
+                <TextBlock Grid.Column="0" Text="判定块长度（秒）" VerticalAlignment="Center"/>
+                <NumericUpDown Grid.Column="1" x:Name="BlockInput" Minimum="2" Maximum="60" Increment="1" FormatString="0"/>
+            </Grid>
+            <Grid ColumnDefinitions="260,140" ColumnSpacing="10">
+                <TextBlock Grid.Column="0" Text="连续判定块数" VerticalAlignment="Center"/>
+                <NumericUpDown Grid.Column="1" x:Name="ConsecutiveInput" Minimum="1" Maximum="10" Increment="1" FormatString="0"/>
+            </Grid>
+            <Grid ColumnDefinitions="260,140" ColumnSpacing="10">
+                <TextBlock Grid.Column="0" Text="未匹配后继续运行（秒）" VerticalAlignment="Center"/>
+                <NumericUpDown Grid.Column="1" x:Name="HangoverInput" Minimum="10" Maximum="600" Increment="10" FormatString="0"/>
+            </Grid>
+            <Grid ColumnDefinitions="260,140" ColumnSpacing="10">
+                <TextBlock Grid.Column="0" Text="最短记录拖堂时长（秒）" VerticalAlignment="Center"/>
+                <NumericUpDown Grid.Column="1" x:Name="MinDragInput" Minimum="0" Maximum="600" Increment="10" FormatString="0"/>
+            </Grid>
+            <Grid ColumnDefinitions="260,140" ColumnSpacing="10">
+                <TextBlock Grid.Column="0" Text="拖堂提醒阈值（秒）" VerticalAlignment="Center"/>
+                <NumericUpDown Grid.Column="1" x:Name="RemindInput" Minimum="30" Maximum="1800" Increment="30" FormatString="0"/>
+            </Grid>
+
+            <Border Height="1" Background="#22808080" Margin="0,6"/>
+
+            <TextBlock Text="桌面小组件" FontSize="16" FontWeight="SemiBold"/>
+            <CheckBox x:Name="WidgetCheckBox" Content="在桌面显示拖堂小组件"/>
+            <TextBlock TextWrapping="Wrap" Opacity="0.7" FontSize="12"
+                       Text="小组件是一个无边框小窗口，位于桌面层级（不会盖在其他应用上面）。左上角图标可拖动位置，左右滑动翻页：第一页显示课间拖课秒数并可就准确度反馈，第二页可打开拖课排行榜。"/>
+            <Button x:Name="PreviewWidgetButton" Content="预览小组件效果" Click="PreviewWidgetButton_OnClick" HorizontalAlignment="Left"/>
+
+            <Border Height="1" Background="#22808080" Margin="0,6"/>
+
+            <TextBlock Text="模型" FontSize="16" FontWeight="SemiBold"/>
+            <TextBlock x:Name="ModelsText" TextWrapping="Wrap" Opacity="0.7" FontSize="12"/>
+            <StackPanel Orientation="Horizontal" Spacing="10">
+                <Button x:Name="OpenModelsButton" Content="打开模型目录" Click="OpenModelsButton_OnClick"/>
+                <Button x:Name="CheckModelsButton" Content="重新检测" Click="CheckModelsButton_OnClick"/>
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,10,0,0">
+                <Button x:Name="SaveButton" Content="保存" Click="SaveButton_OnClick"/>
+                <TextBlock x:Name="SaveStatusText" VerticalAlignment="Center" Opacity="0.8"/>
+            </StackPanel>
+
+        </StackPanel>
+    </ScrollViewer>
+</ci:SettingsPageBase>
+
+
+
+
