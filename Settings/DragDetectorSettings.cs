@@ -26,6 +26,12 @@ public class DragDetectorSettings
     /// <summary>归一化分数阈值 z。</summary>
     public double ZThreshold { get; set; } = 3.5;
 
+    /// <summary>
+    /// 背景集尚不足以做 AS-norm 归一化时使用的原始余弦阈值。
+    /// 余弦量纲为 0~1，不能与 <see cref="ZThreshold"/> 混用。
+    /// </summary>
+    public double RawThreshold { get; set; } = 0.6;
+
     /// <summary>判定块长度（秒）。</summary>
     public double BlockSeconds { get; set; } = 10;
 

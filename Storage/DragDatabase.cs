@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Data.Sqlite;
 
 namespace ClassIsland.Plugin.DragClassDetector.Storage;
@@ -47,6 +48,13 @@ public sealed class DragDatabase(string path)
         command.ExecuteNonQuery();
     }
 
+    // 时间戳统一存 UTC ISO 字符串（以 Z 结尾），同列等宽，可直接按字典序比较
+    private static string ToStorage(DateTime value) =>
+        value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+
+    private static DateTime FromStorage(string value) =>
+        DateTime.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind).ToLocalTime();
+
     public long Insert(DragRecord record)
     {
         using var connection = new SqliteConnection(ConnectionString);
@@ -59,14 +67,15 @@ public sealed class DragDatabase(string path)
             VALUES ($bell, $last, $drag, $subject, $tid, $tname, $peak, $created);
             SELECT last_insert_rowid();
             """;
-        command.Parameters.AddWithValue("$bell", record.BellTime.ToString("O"));
-        command.Parameters.AddWithValue("$last", (object?)record.LastMatchTime?.ToString("O") ?? DBNull.Value);
+        command.Parameters.AddWithValue("$bell", ToStorage(record.BellTime));
+        command.Parameters.AddWithValue("$last",
+            record.LastMatchTime is { } last ? ToStorage(last) : (object)DBNull.Value);
         command.Parameters.AddWithValue("$drag", record.DragSeconds);
         command.Parameters.AddWithValue("$subject", record.SubjectName);
         command.Parameters.AddWithValue("$tid", record.TeacherId);
         command.Parameters.AddWithValue("$tname", record.TeacherName);
         command.Parameters.AddWithValue("$peak", record.PeakZ);
-        command.Parameters.AddWithValue("$created", record.CreatedAt.ToString("O"));
+        command.Parameters.AddWithValue("$created", ToStorage(record.CreatedAt));
         return Convert.ToInt64(command.ExecuteScalar());
     }
 
@@ -96,13 +105,15 @@ public sealed class DragDatabase(string path)
             WHERE id = $id;
             """;
         command.Parameters.AddWithValue("$drag", dragSeconds);
-        command.Parameters.AddWithValue("$last", (object?)lastMatchTime?.ToString("O") ?? DBNull.Value);
+        command.Parameters.AddWithValue("$last",
+            lastMatchTime is { } last ? ToStorage(last) : (object)DBNull.Value);
         command.Parameters.AddWithValue("$id", id);
         command.ExecuteNonQuery();
     }
 
-    public List<DragRecord> QueryRecent(int days = 30, int limit = 500)    {
-        var since = DateTime.Now.AddDays(-days).ToString("O");
+    public List<DragRecord> QueryRecent(int days = 30, int limit = 500)
+    {
+        var since = ToStorage(DateTime.Now.AddDays(-days));
         using var connection = new SqliteConnection(ConnectionString);
         connection.Open();
         using var command = connection.CreateCommand();
@@ -124,14 +135,14 @@ public sealed class DragDatabase(string path)
             result.Add(new DragRecord
             {
                 Id = reader.GetInt64(0),
-                BellTime = DateTime.Parse(reader.GetString(1)),
-                LastMatchTime = reader.IsDBNull(2) ? null : DateTime.Parse(reader.GetString(2)),
+                BellTime = FromStorage(reader.GetString(1)),
+                LastMatchTime = reader.IsDBNull(2) ? null : FromStorage(reader.GetString(2)),
                 DragSeconds = reader.GetDouble(3),
                 SubjectName = reader.GetString(4),
                 TeacherId = reader.GetString(5),
                 TeacherName = reader.GetString(6),
                 PeakZ = reader.GetDouble(7),
-                CreatedAt = DateTime.Parse(reader.GetString(8)),
+                CreatedAt = FromStorage(reader.GetString(8)),
             });
         }
         return result;
@@ -140,7 +151,7 @@ public sealed class DragDatabase(string path)
     /// <summary>按老师聚合的排行榜。</summary>
     public List<(string Teacher, int Count, double TotalSeconds, double MaxSeconds)> RankingByTeacher(int days = 30)
     {
-        var since = DateTime.Now.AddDays(-days).ToString("O");
+        var since = ToStorage(DateTime.Now.AddDays(-days));
         using var connection = new SqliteConnection(ConnectionString);
         connection.Open();
         using var command = connection.CreateCommand();

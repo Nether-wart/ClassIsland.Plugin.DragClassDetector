@@ -38,6 +38,7 @@ public partial class DragWidgetWindow : Window
     private Mode _mode = Mode.NoData;
     private int _page;
     private double _dragSeconds;
+    private DragWidgetState _latestState = DragWidgetState.Empty;
 
     private bool _dragging;
     private PixelPoint _pressScreen;
@@ -136,12 +137,17 @@ public partial class DragWidgetWindow : Window
         var screen = Screens.Primary ?? Screens.All.FirstOrDefault();
         var work = screen?.WorkingArea ?? new PixelRect(0, 0, 1920, 1080);
 
-        var x = settings.WidgetX >= 0 ? (int)settings.WidgetX : work.Right - (int)Width - 40;
-        var y = settings.WidgetY >= 0 ? (int)settings.WidgetY : work.Y + 120;
+        // Width/Height 是 DIP，WorkingArea/Position 是物理像素，高 DPI 下必须换算，否则默认位置和边界会偏
+        var scale = screen?.Scaling ?? 1.0;
+        var width = (int)Math.Round(Width * scale);
+        var height = (int)Math.Round(Height * scale);
+
+        var x = settings.WidgetX >= 0 ? (int)settings.WidgetX : work.Right - width - (int)Math.Round(40 * scale);
+        var y = settings.WidgetY >= 0 ? (int)settings.WidgetY : work.Y + (int)Math.Round(120 * scale);
 
         // 防止窗口跑到屏幕外
-        x = Math.Clamp(x, work.X, Math.Max(work.X, work.Right - (int)Width));
-        y = Math.Clamp(y, work.Y, Math.Max(work.Y, work.Bottom - (int)Height));
+        x = Math.Clamp(x, work.X, Math.Max(work.X, work.Right - width));
+        y = Math.Clamp(y, work.Y, Math.Max(work.Y, work.Bottom - height));
         Position = new PixelPoint(x, y);
     }
 
@@ -224,17 +230,25 @@ public partial class DragWidgetWindow : Window
 
     private void OnWidgetStateChanged(object? sender, EventArgs e)
     {
-        // 检测线程触发，切回 UI 线程
-        Dispatcher.UIThread.Post(() => ApplyState(_monitor?.WidgetState ?? DragWidgetState.Empty));
+        // 检测线程触发：先记下快照，再切回 UI 线程渲染
+        _latestState = _monitor?.WidgetState ?? DragWidgetState.Empty;
+        Dispatcher.UIThread.Post(() => ApplyState(_latestState));
     }
 
     private void ApplyState(DragWidgetState state)
     {
-        if (_mode is Mode.Thanks or Mode.Correct)
-        {
-            // 感谢界面自行计时；输入界面不被打断
-            return;
-        }
+        _latestState = state;
+
+        // 感谢界面自行计时；输入界面不被打断（超时回退时走 ApplyStateCore 取最新快照）
+        if (_mode is Mode.Thanks or Mode.Correct) return;
+
+        ApplyStateCore(state);
+    }
+
+    /// <summary>按快照刷新第一页，不受当前交互模式限制。</summary>
+    private void ApplyStateCore(DragWidgetState state)
+    {
+        _latestState = state;
 
         if (!state.HasData)
         {
@@ -311,9 +325,8 @@ public partial class DragWidgetWindow : Window
 
         if (_mode == Mode.Correct && DateTime.Now - _lastInteraction > CorrectTimeout)
         {
-            // 45 秒无操作自动返回
-            ApplyState(_monitor?.WidgetState ?? DragWidgetState.Empty);
-            if (_mode == Mode.Correct) SetMode(_dragSeconds > 0 ? Mode.Ask : Mode.NoData);
+            // 45 秒无操作自动返回：回到最新快照，避免停留在过期的秒数上
+            ApplyStateCore(_latestState);
         }
     }
 

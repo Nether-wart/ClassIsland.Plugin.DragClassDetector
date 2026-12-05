@@ -76,7 +76,8 @@ public static class ReplayRunner
         BackgroundModel? background = null)
     {
         using var engine = new RecognitionEngine(vadModelPath, speakerModelPath, profile, background);
-        var detector = new DragSessionDetector(settings.BlockSeconds, settings.ZThreshold, settings.MinConsecutiveBlocks);
+        var detector = new DragSessionDetector(settings.BlockSeconds, settings.ZThreshold,
+            settings.MinConsecutiveBlocks, settings.RawThreshold);
 
         var bellTime = new DateTime(2000, 1, 1);
         // 引擎的时间轴从送入的第一个样本算起（这里就是铃声时刻），因此基准为 0
@@ -87,8 +88,8 @@ public static class ReplayRunner
         engine.WindowScored += score =>
         {
             windowCount++;
-            if (score.IsHit(settings.ZThreshold, settings.ZThreshold - 2.0)) hitCount++;
-            detector.OnWindow(score, settings.ZThreshold - 2.0);
+            if (score.IsHit(settings.ZThreshold, settings.RawThreshold)) hitCount++;
+            detector.OnWindow(score);
         };
 
         var start = (int)Math.Max(0, bellOffsetSeconds * SampleRate);

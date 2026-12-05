@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 
 namespace ClassIsland.Plugin.DragClassDetector.Recognition;
@@ -91,18 +92,24 @@ public sealed class BackgroundModel
 
     public void Save(string path)
     {
+        float[][] snapshot;
         lock (_sync)
         {
             if (_samples.Count == 0) return;
-            var dim = _samples[0].Length;
-            using var fs = File.Create(path);
-            using var bw = new BinaryWriter(fs);
-            bw.Write(dim);
-            bw.Write(_samples.Count);
-            foreach (var e in _samples)
+            // 先取快照再写盘：避免长时间持锁阻塞音频线程
+            snapshot = _samples.ToArray();
+        }
+
+        // 原子写：写到一半被中断时旧文件仍然完整，不会退化成空背景集
+        Storage.AtomicFile.Write(path, stream =>
+        {
+            using var bw = new BinaryWriter(stream, Encoding.UTF8, true);
+            bw.Write(snapshot[0].Length);
+            bw.Write(snapshot.Length);
+            foreach (var e in snapshot)
                 foreach (var v in e)
                     bw.Write(v);
-        }
+        });
     }
 
     public void Load(string path)

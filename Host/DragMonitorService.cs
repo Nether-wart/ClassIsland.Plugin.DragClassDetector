@@ -17,7 +17,11 @@ public sealed class DragMonitorService : IHostedService, IDisposable
     private readonly ILessonsService _lessons;
     private readonly ILogger<DragMonitorService> _logger;
     private readonly DragDatabase _database;
-    private readonly BackgroundModel _background = new();
+
+    /// <summary>按老师档案分开的 AS-norm 背景集：各自只累积「非本人」的语音，
+    /// 避免上一位老师的声音污染当前老师的背景集。</summary>
+    private readonly Dictionary<string, BackgroundModel> _backgrounds = new(StringComparer.OrdinalIgnoreCase);
+
     private readonly object _sync = new();
 
     private WasapiAudioSource? _audio;
@@ -25,11 +29,14 @@ public sealed class DragMonitorService : IHostedService, IDisposable
     private DragSessionDetector? _detector;
     private Timer? _timer;
     private TeacherProfile? _profile;
+    private BackgroundModel _background = new();
+    private string _backgroundId = "";
     private string _subjectName = "";
     private bool _reminded;
     private double _liveDragSeconds;
     private bool _feedbackSubmitted;
     private long? _lastRecordId;
+    private string _lastTeacherId = "";
     private string _lastTeacherName = "";
     private string _lastSubjectName = "";
     private double? _previewSeconds;
@@ -41,8 +48,10 @@ public sealed class DragMonitorService : IHostedService, IDisposable
         _database = database;
     }
 
-    /// <summary>AS-norm 背景集当前条数。</summary>
-    public int BackgroundCount => _background.Count;
+    /// <summary>AS-norm 背景集当前条数（未开始会话时返回各档案背景集之和）。</summary>
+    public int BackgroundCount => _backgroundId.Length > 0
+        ? _background.Count
+        : _backgrounds.Values.Sum(m => m.Count);
 
     /// <summary>是否正在检测。</summary>
     public bool IsRunning => _detector is { IsActive: true };
@@ -135,7 +144,7 @@ public sealed class DragMonitorService : IHostedService, IDisposable
                             LastMatchTime = bell.AddSeconds(corrected),
                             DragSeconds = corrected,
                             SubjectName = string.IsNullOrEmpty(_lastSubjectName) ? _subjectName : _lastSubjectName,
-                            TeacherId = "",
+                            TeacherId = _lastTeacherId,
                             TeacherName = _lastTeacherName,
                             PeakZ = LastResult?.PeakZ ?? 0,
                         });
@@ -174,7 +183,7 @@ public sealed class DragMonitorService : IHostedService, IDisposable
     public Task StartAsync(CancellationToken cancellationToken)
     {
         PluginState.EnsureFolders();
-        _background.Load(BackgroundModelPath);
+        WarmUpBackgrounds();
 
         try
         {
@@ -189,7 +198,8 @@ public sealed class DragMonitorService : IHostedService, IDisposable
         _lessons.OnClass += OnClass;
         _timer = new Timer(OnTimer, null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
 
-        _logger.LogInformation("[拖堂检测] 服务已启动，背景集 {Count} 条", _background.Count);
+        _logger.LogInformation("[拖堂检测] 服务已启动，背景集 {Count} 条（{Profiles} 个档案）",
+            BackgroundCount, _backgrounds.Count);
         return Task.CompletedTask;
     }
 
@@ -203,7 +213,50 @@ public sealed class DragMonitorService : IHostedService, IDisposable
         return Task.CompletedTask;
     }
 
-    private static string BackgroundModelPath => Path.Combine(PluginState.ConfigFolder, "background.bin");
+    private static string BackgroundPath(string teacherId) =>
+        Path.Combine(PluginState.ConfigFolder, $"background_{teacherId}.bin");
+
+    private static string LegacyBackgroundPath => Path.Combine(PluginState.ConfigFolder, "background.bin");
+
+    /// <summary>
+    /// 取某位老师的背景集：首次访问时从磁盘加载。没有专属文件时退用旧版的全局背景集做种子，
+    /// 避免升级后已累积的上千条嵌入丢失、精度暂时回退。
+    /// </summary>
+    private BackgroundModel GetBackground(string teacherId)
+    {
+        if (_backgrounds.TryGetValue(teacherId, out var model)) return model;
+
+        model = new BackgroundModel();
+        var path = BackgroundPath(teacherId);
+        if (File.Exists(path))
+        {
+            model.Load(path);
+        }
+        else if (File.Exists(LegacyBackgroundPath))
+        {
+            // 旧版全局集可能含其他老师的声音，只当冷启动种子；新样本只进各自档案集，会逐渐稀释
+            model.Load(LegacyBackgroundPath);
+        }
+
+        _backgrounds[teacherId] = model;
+        return model;
+    }
+
+    /// <summary>预加载各档案的背景集，避免第一个课间才去读盘。</summary>
+    private void WarmUpBackgrounds()
+    {
+        foreach (var profile in TeacherProfileStore.List())
+        {
+            try
+            {
+                GetBackground(profile.Id);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "[拖堂检测] 预加载背景集失败：{Id}", profile.Id);
+            }
+        }
+    }
 
     private void OnBreakingTime(object? sender, EventArgs e)
     {
@@ -247,12 +300,16 @@ public sealed class DragMonitorService : IHostedService, IDisposable
                 _liveDragSeconds = 0;
                 _feedbackSubmitted = false;
                 _lastRecordId = null;
+                _lastTeacherId = profile.Id;
                 _lastTeacherName = profile.Name;
                 _lastSubjectName = _subjectName;
-                _engine = new RecognitionEngine(vad, sv, profile, _background);
+                _background = GetBackground(profile.Id);
+                _backgroundId = profile.Id;
+                _engine = new RecognitionEngine(vad, sv, profile, _background, rawThreshold: settings.RawThreshold);
                 _engine.WindowScored += OnWindowScored;
 
-                _detector = new DragSessionDetector(settings.BlockSeconds, settings.ZThreshold, settings.MinConsecutiveBlocks);
+                _detector = new DragSessionDetector(settings.BlockSeconds, settings.ZThreshold,
+                    settings.MinConsecutiveBlocks, settings.RawThreshold);
                 _detector.StartSession(DateTime.Now, 0);
 
                 _audio = new WasapiAudioSource(settings.MicrophoneDeviceId, settings.InputGain);
@@ -285,7 +342,7 @@ public sealed class DragMonitorService : IHostedService, IDisposable
     private void OnWindowScored(WindowScore score)
     {
         var settings = SettingsStore.Current;
-        _detector?.OnWindow(score, settings.ZThreshold - 2.0);
+        _detector?.OnWindow(score);
 
         if (_detector?.LastMatchTime is { } last)
         {
@@ -369,7 +426,7 @@ public sealed class DragMonitorService : IHostedService, IDisposable
             _profile = null;
             try
             {
-                _background.Save(BackgroundModelPath);
+                if (_backgroundId.Length > 0) _background.Save(BackgroundPath(_backgroundId));
             }
             catch (Exception ex)
             {
@@ -391,18 +448,22 @@ public sealed class DragMonitorService : IHostedService, IDisposable
 
         try
         {
+            var teacherId = _profile?.Id ?? _lastTeacherId;
+            var teacherName = _profile?.Name ?? _lastTeacherName;
+            _lastTeacherId = teacherId;
+
             _lastRecordId = _database.Insert(new DragRecord
             {
                 BellTime = result.BellTime,
                 LastMatchTime = result.LastMatchTime,
                 DragSeconds = result.DragSeconds,
                 SubjectName = _subjectName,
-                TeacherId = _profile?.Id ?? "",
-                TeacherName = _profile?.Name ?? "",
+                TeacherId = teacherId,
+                TeacherName = teacherName,
                 PeakZ = result.PeakZ,
             });
             _logger.LogInformation("[拖堂检测] 已记录拖堂 {Drag:F0}s（{Subject} {Teacher}）",
-                result.DragSeconds, _subjectName, _profile?.Name);
+                result.DragSeconds, _subjectName, teacherName);
         }
         catch (Exception ex)
         {
@@ -412,17 +473,7 @@ public sealed class DragMonitorService : IHostedService, IDisposable
 
     private TeacherProfile? ResolveProfile(DragDetectorSettings settings)
     {
-        var folder = PluginState.ProfilesFolder;
-        if (!Directory.Exists(folder)) return null;
-
-        var profiles = new List<TeacherProfile>();
-        foreach (var file in Directory.EnumerateFiles(folder, "*.json"))
-        {
-            var p = TeacherProfile.Load(file);
-            if (p == null) continue;
-            p.Id = Path.GetFileNameWithoutExtension(file);
-            profiles.Add(p);
-        }
+        var profiles = TeacherProfileStore.List();
         if (profiles.Count == 0) return null;
 
         if (settings.AutoSelectTeacherBySubject && _lessons.CurrentSubject is { } subject)

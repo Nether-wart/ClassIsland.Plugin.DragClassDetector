@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 
 namespace ClassIsland.Plugin.DragClassDetector.Settings;
@@ -55,7 +56,10 @@ public static class SettingsStore
         {
             if (string.IsNullOrWhiteSpace(PluginState.ConfigFolder)) return;
             PluginState.EnsureFolders();
-            File.WriteAllText(PluginState.SettingsPath, JsonSerializer.Serialize(Current, Options));
+
+            // 原子写：避免进程中断留下半截 JSON，导致下次启动静默退回默认设置
+            var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(Current, Options));
+            Storage.AtomicFile.Write(PluginState.SettingsPath, stream => stream.Write(bytes, 0, bytes.Length));
         }
         Changed?.Invoke(null, EventArgs.Empty);
     }
