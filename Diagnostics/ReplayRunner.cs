@@ -47,10 +47,13 @@ public static class ReplayRunner
             zThreshold: zThreshold, rawThreshold: rawThreshold);
         engine.WindowScored += score =>
         {
-            // 只吸收“不像目标老师”的窗口，避免被目标老师自己的声音污染背景集
-            var isTarget = score.HasZ ? score.Z >= zThreshold : score.RawCosine >= rawThreshold;
-            if (isTarget) return;
-            if (engine.LastEmbedding is { Length: > 0 } e) background.Add(e);
+            // 与在线检测同一套规则：只有明显不像目标老师的窗口才吸收，阈值附近的窗口
+            // 可能正是目标老师本人的低分片段，收进去会让背景均值向目标质心漂移
+            var definitelyNotTarget = score.HasZ
+                ? score.Z <= zThreshold - 2.5
+                : score.RawCosine <= rawThreshold - 0.15;
+            if (!definitelyNotTarget) return;
+            if (engine.LastEmbedding is { Length: > 0 } e && !background.IsNearDuplicate(e)) background.Add(e);
         };
 
         const int chunk = SampleRate / 100;

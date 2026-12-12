@@ -53,6 +53,25 @@ public sealed class BackgroundModel
     }
 
     /// <summary>
+    /// 背景集里是否已有与给定嵌入几乎相同的样本。
+    /// 同一段语音会被连续多个滑窗重复提取，不去重的话同一句话能占掉几十条名额。
+    /// </summary>
+    public bool IsNearDuplicate(float[] embedding, double maxCosine = 0.95)
+    {
+        lock (_sync)
+        {
+            foreach (var sample in _samples)
+            {
+                double cos = 0;
+                var n = Math.Min(sample.Length, embedding.Length);
+                for (var i = 0; i < n; i++) cos += (double)sample[i] * embedding[i];
+                if (cos >= maxCosine) return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
     /// 计算某条嵌入与背景集的余弦均值/标准差，用于把原始余弦归一化为 z 分数。
     /// 背景集不足时返回 false，调用方应退回保守的原始余弦阈值。
     /// </summary>

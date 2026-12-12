@@ -32,6 +32,12 @@ public sealed class RecognitionEngine : IDisposable
     private const int FlagCount = 20;                        // 覆盖 2s
     private const double MinSpeechRatio = 0.6;
 
+    /// <summary>没有 z 分数时，原始余弦要比判定阈值低多少才允许进背景集。</summary>
+    private const double BackgroundRawMargin = 0.15;
+
+    /// <summary>z 通路允许进背景集的余量：判定阈值下方 2.5 个标准差以内一律视为“疑似目标”。</summary>
+    private const double BackgroundZBandWidth = 2.5;
+
     private readonly VoiceActivityDetector _vad;
     private readonly SpeakerEmbeddingExtractor _extractor;
     private readonly TeacherProfile _profile;
@@ -201,10 +207,15 @@ public sealed class RecognitionEngine : IDisposable
         LastScore = score;
         LastEmbedding = embedding;
 
-        // 背景集只吸收“不像目标老师”的语音，避免被目标老师自己的声音污染；
-        // 阈值必须与判定用的设置一致，否则调低阈值后目标语音会混进背景集，z 分布整体漂移
-        var isTarget = hasZ ? z >= _zThreshold : raw >= _rawThreshold;
-        if (!isTarget) _background?.Add(embedding);
+        // 背景集只吸收「明显不像目标老师」的语音。
+        // 早期实现是「只要不是命中就吸收」，但目标老师自己的低分窗口（z 2~3.5）也在其中：
+        // 这些样本会把背景均值拉向目标质心，z 逐节下降，实测一节 6 分钟的课就能让命中率从 75% 掉到 0。
+        // 因此要求分数明显低于阈值，并且不与已有样本重复，避免同一句话占满名额。
+        var definitelyNotTarget = hasZ
+            ? z <= _zThreshold - BackgroundZBandWidth
+            : raw <= _rawThreshold - BackgroundRawMargin;
+        if (definitelyNotTarget && _background is { } background && !background.IsNearDuplicate(embedding))
+            background.Add(embedding);
 
         return score;
     }
