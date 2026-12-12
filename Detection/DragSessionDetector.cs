@@ -26,8 +26,10 @@ public sealed class DragSessionResult
 /// <remarks>
 /// 规则来自真实录音校准：
 /// 1) 以 10 秒为块，块内所有窗口归一化分数的均值 ≥ 阈值（默认 3.5）视为该块"老师在场"；
-/// 2) 需要连续 N 块（默认 2，即至少 20 秒持续）才认定"仍在拖堂"，抑制孤立噪点；
-/// 3) 拖堂结束时刻取最后一个达标块内、最后一个达阈窗口的时刻，保留 0.5 秒分辨率。
+/// 2) 一个完整块内还必须至少有一半的窗口有语音评估结果，否则整块视为不在场：
+///    否则 10 秒里只响一两声的块也会被记成"在场"，把两段被长静音隔开的短语音桥接成连续拖堂；
+/// 3) 需要连续 N 块（默认 2，即至少 20 秒持续）才认定"仍在拖堂"，抑制孤立噪点；
+/// 4) 拖堂结束时刻取最后一个达标块内、最后一个达阈窗口的时刻，保留 0.5 秒分辨率。
 ///
 /// 对比：若直接用"最后一个达阈窗口"，在老师中途停讲的录音上会把结束时刻高估 60~80 秒。
 ///
@@ -39,7 +41,8 @@ public sealed class DragSessionDetector(
     double blockSeconds,
     double zThreshold,
     int minConsecutiveBlocks,
-    double rawThreshold = 0.60)
+    double rawThreshold = 0.60,
+    double hopSeconds = 0.5)
 {
     /// <summary>一个窗口的判定结果：值为 z 或原始余弦，FromZ 标明量纲。</summary>
     private readonly record struct WindowSample(double Time, double Value, bool FromZ, bool Hit);
@@ -63,7 +66,16 @@ public sealed class DragSessionDetector(
     /// <summary>没有 z 分数时使用的原始余弦阈值。</summary>
     public double RawThreshold { get; } = rawThreshold;
 
+    /// <summary>窗口跳长（秒），用于估算一个完整块应有多少个窗口。</summary>
+    public double HopSeconds { get; } = Math.Max(0.1, hopSeconds);
+
     public int MinConsecutiveBlocks { get; } = Math.Max(1, minConsecutiveBlocks);
+
+    /// <summary>
+    /// 一个完整块至少需要多少个「有语音评估结果」的窗口才算在场。
+    /// 取块内窗口上限的一半：低于此值的块说明大部分时间没有讲课声，不能参与连续判定。
+    /// </summary>
+    private int MinimumWindowsPerBlock => Math.Max(2, (int)Math.Ceiling(BlockSeconds / HopSeconds * 0.5));
 
     /// <summary>是否处于一次拖堂会话中。</summary>
     public bool IsActive => _active;
@@ -93,7 +105,9 @@ public sealed class DragSessionDetector(
     /// <summary>停止会话并返回结果。dragSeconds 为 0 表示没有拖堂。</summary>
     public DragSessionResult StopSession()
     {
-        FlushBlock();
+        // 末尾可能是半块：它只用来把结束时刻细化到最后一个达阈窗口，
+        // 因此不要求达到完整块的窗口覆盖率（否则每次上课铃都会丢掉最后几秒）
+        FlushBlock(finalBlock: true);
         _active = false;
         var last = LastMatchTime;
         return new DragSessionResult
@@ -131,7 +145,7 @@ public sealed class DragSessionDetector(
         _blockWindows.Add(new WindowSample(score.TimeSeconds, value, score.HasZ, hit));
     }
 
-    private void FlushBlock()
+    private void FlushBlock(bool finalBlock = false)
     {
         // 整块都没有语音评估结果（例如全程静音）时不记录；这类块会造成块索引跳号，
         // 由下面的相邻性检查来打断"连续达标"，避免长静音把两段语音桥接起来
@@ -167,7 +181,9 @@ public sealed class DragSessionDetector(
         else
             qualified = rawSum / rawCount >= RawThreshold;
 
-        _recentBlocks.Add(new BlockStat(_currentBlockIndex, qualified));
+        // 窗口太少的块（10 秒里只有一两声）不能算“老师在场”，否则会把两段短语音桥接起来
+        var enoughWindows = _blockWindows.Count >= (finalBlock ? 2 : MinimumWindowsPerBlock);
+        _recentBlocks.Add(new BlockStat(_currentBlockIndex, qualified && enoughWindows));
 
         // 只保留最近若干个块，避免无限增长
         var keep = Math.Max(MinConsecutiveBlocks + 2, 4);

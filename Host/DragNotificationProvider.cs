@@ -31,11 +31,24 @@ public static class DragEvents
     "\uE7BA", "在老师拖堂达到设定时长时发出提醒。")]
 [NotificationChannelInfo("9F3E5A71-2B4C-4D8E-A1F6-7C3D9B2E5A02", "拖堂提醒",
     description: "检测到任课老师拖堂超过设定时长时提醒。")]
-public sealed class DragNotificationProvider : NotificationProviderBase
+public sealed class DragNotificationProvider : NotificationProviderBase, IDisposable
 {
+    private static readonly object Sync = new();
+
+    /// <summary>当前生效的提供方实例。宿主可能重建 provider，保留多份订阅会导致重复提醒。</summary>
+    private static DragNotificationProvider? _active;
+
     public DragNotificationProvider()
     {
-        DragEvents.NoticeRequested += OnNoticeRequested;
+        lock (Sync)
+        {
+            if (_active is { } previous && !ReferenceEquals(previous, this))
+                DragEvents.NoticeRequested -= previous.OnNoticeRequested;
+
+            _active = this;
+            DragEvents.NoticeRequested -= OnNoticeRequested;
+            DragEvents.NoticeRequested += OnNoticeRequested;
+        }
     }
 
     private void OnNoticeRequested(object? sender, DragNoticeEventArgs e)
@@ -51,6 +64,15 @@ public sealed class DragNotificationProvider : NotificationProviderBase
         catch
         {
             // 提醒失败不应影响检测流程
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (Sync)
+        {
+            DragEvents.NoticeRequested -= OnNoticeRequested;
+            if (ReferenceEquals(_active, this)) _active = null;
         }
     }
 }

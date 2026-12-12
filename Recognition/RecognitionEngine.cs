@@ -36,7 +36,14 @@ public sealed class RecognitionEngine : IDisposable
     private readonly SpeakerEmbeddingExtractor _extractor;
     private readonly TeacherProfile _profile;
     private readonly BackgroundModel? _background;
+    private readonly double _zThreshold;
     private readonly double _rawThreshold;
+
+    /// <summary>
+    /// 保护原生对象（VAD / 嵌入提取器）的并发访问：识别线程正在调用原生 API 时，
+    /// 另一线程的 Dispose 必须等它退出，否则是 native 层 use-after-free。
+    /// </summary>
+    private readonly object _nativeSync = new();
 
     private readonly float[] _ring = new float[WindowSamples];
     private readonly bool[] _speechFlags = new bool[FlagCount];
@@ -55,10 +62,12 @@ public sealed class RecognitionEngine : IDisposable
         string speakerModelPath,
         TeacherProfile profile,
         BackgroundModel? background,
+        double zThreshold = 3.5,
         double rawThreshold = 0.60)
     {
         _profile = profile;
         _background = background;
+        _zThreshold = zThreshold;
         _rawThreshold = rawThreshold;
 
         var vadConfig = new VadModelConfig
@@ -103,33 +112,46 @@ public sealed class RecognitionEngine : IDisposable
     /// <summary>送入音频（建议每次 10ms = 160 个样本，采样率 16kHz 单声道）。</summary>
     public void Push(ReadOnlySpan<float> samples)
     {
-        if (_disposed || samples.Length == 0) return;
+        if (samples.Length == 0) return;
 
         var chunk = samples.ToArray();
-        _vad.AcceptWaveform(chunk);
-        DrainVadSegments();
+        List<WindowScore>? scored = null;
 
-        foreach (var sample in samples)
+        // 原生调用都在锁内完成；Dispose 会等当前批次处理完再释放，避免释放到一半的 native 对象
+        lock (_nativeSync)
         {
-            _ring[_ringPosition] = sample;
-            _ringPosition = (_ringPosition + 1) % WindowSamples;
-            _totalSamples++;
-            _msSinceFlag++;
-            _hopCounter++;
+            if (_disposed) return;
 
-            if (_msSinceFlag >= SampleRate / 1000 * FlagPeriodMs)
-            {
-                _msSinceFlag = 0;
-                _speechFlags[_flagPosition] = _vad.IsSpeechDetected();
-                _flagPosition = (_flagPosition + 1) % FlagCount;
-            }
+            _vad.AcceptWaveform(chunk);
+            DrainVadSegments();
 
-            if (_hopCounter >= HopSamples)
+            foreach (var sample in samples)
             {
-                _hopCounter = 0;
-                EvaluateWindow();
+                _ring[_ringPosition] = sample;
+                _ringPosition = (_ringPosition + 1) % WindowSamples;
+                _totalSamples++;
+                _msSinceFlag++;
+                _hopCounter++;
+
+                if (_msSinceFlag >= SampleRate / 1000 * FlagPeriodMs)
+                {
+                    _msSinceFlag = 0;
+                    _speechFlags[_flagPosition] = _vad.IsSpeechDetected();
+                    _flagPosition = (_flagPosition + 1) % FlagCount;
+                }
+
+                if (_hopCounter >= HopSamples)
+                {
+                    _hopCounter = 0;
+                    // 一次 Push 可能跨过多个 hop（调用方送入了更长的缓冲），全部保留
+                    if (EvaluateWindow() is { } window) (scored ??= []).Add(window);
+                }
             }
         }
+
+        // 事件在锁外触发：订阅方（判定、组件的提醒）可能耗时，不应阻塞 Dispose
+        if (scored == null) return;
+        foreach (var score in scored) WindowScored?.Invoke(score);
     }
 
     /// <summary>VoiceActivityDetector 会把语音段排在内部队列里，必须及时取出，否则内存持续增长。</summary>
@@ -151,14 +173,14 @@ public sealed class RecognitionEngine : IDisposable
         }
     }
 
-    private void EvaluateWindow()
+    private WindowScore? EvaluateWindow()
     {
         var speechCount = 0;
         foreach (var f in _speechFlags)
             if (f)
                 speechCount++;
         var ratio = (double)speechCount / FlagCount;
-        if (ratio < MinSpeechRatio) return;
+        if (ratio < MinSpeechRatio) return null;
 
         // 环形缓冲区按时间顺序展开
         var tail = WindowSamples - _ringPosition;
@@ -166,7 +188,7 @@ public sealed class RecognitionEngine : IDisposable
         Array.Copy(_ring, 0, _windowBuffer, tail, _ringPosition);
 
         var embedding = ComputeEmbedding(_windowBuffer);
-        if (embedding.Length == 0) return;
+        if (embedding.Length == 0) return null;
 
         double raw = 0;
         var dim = Math.Min(embedding.Length, _profile.Centroid.Length);
@@ -178,11 +200,12 @@ public sealed class RecognitionEngine : IDisposable
         LastScore = score;
         LastEmbedding = embedding;
 
-        // 背景集只吸收“不像目标老师”的语音，避免被目标老师自己的声音污染
-        var isTarget = hasZ ? z >= 3.5 : raw >= _rawThreshold;
+        // 背景集只吸收“不像目标老师”的语音，避免被目标老师自己的声音污染；
+        // 阈值必须与判定用的设置一致，否则调低阈值后目标语音会混进背景集，z 分布整体漂移
+        var isTarget = hasZ ? z >= _zThreshold : raw >= _rawThreshold;
         if (!isTarget) _background?.Add(embedding);
 
-        WindowScored?.Invoke(score);
+        return score;
     }
 
     private float[] ComputeEmbedding(float[] samples)
@@ -215,24 +238,28 @@ public sealed class RecognitionEngine : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-        try
+        lock (_nativeSync)
         {
-            _vad.Dispose();
-        }
-        catch
-        {
-            // 忽略
-        }
+            if (_disposed) return;
+            _disposed = true;
 
-        try
-        {
-            _extractor.Dispose();
-        }
-        catch
-        {
-            // 忽略
+            try
+            {
+                _vad.Dispose();
+            }
+            catch
+            {
+                // 忽略
+            }
+
+            try
+            {
+                _extractor.Dispose();
+            }
+            catch
+            {
+                // 忽略
+            }
         }
     }
 }

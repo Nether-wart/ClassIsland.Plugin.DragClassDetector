@@ -375,6 +375,14 @@ public partial class DragDetectorSettingsPage : SettingsPageBase
         profile.Id = id;
         profile.Save(Path.Combine(PluginState.ProfilesFolder, id + ".json"));
 
+        // 刚注册/导入的档案直接设为当前目标，避免多份档案时回退到排序首个（可能不是这位老师）
+        var settings = SettingsStore.Current;
+        if (!string.Equals(settings.TargetTeacherId, id, StringComparison.OrdinalIgnoreCase))
+        {
+            settings.TargetTeacherId = id;
+            SettingsStore.Save();
+        }
+
         var quality = profile.LeaveOneOutMean >= 0.6 ? "良好" : profile.LeaveOneOutMean >= 0.5 ? "一般" : "偏低（建议重录）";
         RecordStatusText.Text = $"已保存声纹：{profile.Name}（{profile.ClipCount} 段，留一相似度 {profile.LeaveOneOutMean:F3}，质量{quality}）";
         RefreshProfiles(id);

@@ -49,9 +49,19 @@ public sealed class DragMonitorService : IHostedService, IDisposable
     }
 
     /// <summary>AS-norm 背景集当前条数（未开始会话时返回各档案背景集之和）。</summary>
-    public int BackgroundCount => _backgroundId.Length > 0
-        ? _background.Count
-        : _backgrounds.Values.Sum(m => m.Count);
+    public int BackgroundCount
+    {
+        get
+        {
+            // UI 线程会读，检测线程/宿主事件会写 _backgrounds，必须与 GetBackground 用同一把锁
+            lock (_sync)
+            {
+                return _backgroundId.Length > 0
+                    ? _background.Count
+                    : _backgrounds.Values.Sum(m => m.Count);
+            }
+        }
+    }
 
     /// <summary>是否正在检测。</summary>
     public bool IsRunning => _detector is { IsActive: true };
@@ -94,8 +104,12 @@ public sealed class DragMonitorService : IHostedService, IDisposable
         if (_feedbackSubmitted) return DragWidgetState.Empty;
 
         if (_detector is { IsActive: true })
+        {
+            // 新一节刚开始、还没有任何匹配时不要沿用上一节的数字，也不让用户在这种情况下反馈
+            if (_liveDragSeconds <= 0) return DragWidgetState.Empty;
             return new DragWidgetState(true, Math.Max(0, _liveDragSeconds), true,
                 _profile?.Name ?? "", _subjectName, _detector.BellTime);
+        }
 
         if (LastResult is { DragSeconds: > 0 } result)
             return new DragWidgetState(true, result.DragSeconds, false,
@@ -183,7 +197,6 @@ public sealed class DragMonitorService : IHostedService, IDisposable
     public Task StartAsync(CancellationToken cancellationToken)
     {
         PluginState.EnsureFolders();
-        WarmUpBackgrounds();
 
         try
         {
@@ -222,11 +235,14 @@ public sealed class DragMonitorService : IHostedService, IDisposable
     /// 取某位老师的背景集：首次访问时从磁盘加载。没有专属文件时退用旧版的全局背景集做种子，
     /// 避免升级后已累积的上千条嵌入丢失、精度暂时回退。
     /// </summary>
+    /// <remarks>只在会话开始时（持有 _sync）调用，加载按档案惰性进行，避免启动时把所有档案的
+    /// 背景集（每份约 6MB）一次性读进内存。</remarks>
     private BackgroundModel GetBackground(string teacherId)
     {
         if (_backgrounds.TryGetValue(teacherId, out var model)) return model;
 
-        model = new BackgroundModel();
+        var settings = SettingsStore.Current;
+        model = new BackgroundModel(settings.BackgroundCapacity, settings.BackgroundMinCount);
         var path = BackgroundPath(teacherId);
         if (File.Exists(path))
         {
@@ -240,22 +256,6 @@ public sealed class DragMonitorService : IHostedService, IDisposable
 
         _backgrounds[teacherId] = model;
         return model;
-    }
-
-    /// <summary>预加载各档案的背景集，避免第一个课间才去读盘。</summary>
-    private void WarmUpBackgrounds()
-    {
-        foreach (var profile in TeacherProfileStore.List())
-        {
-            try
-            {
-                GetBackground(profile.Id);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "[拖堂检测] 预加载背景集失败：{Id}", profile.Id);
-            }
-        }
     }
 
     private void OnBreakingTime(object? sender, EventArgs e)
@@ -305,7 +305,8 @@ public sealed class DragMonitorService : IHostedService, IDisposable
                 _lastSubjectName = _subjectName;
                 _background = GetBackground(profile.Id);
                 _backgroundId = profile.Id;
-                _engine = new RecognitionEngine(vad, sv, profile, _background, rawThreshold: settings.RawThreshold);
+                _engine = new RecognitionEngine(vad, sv, profile, _background,
+                    zThreshold: settings.ZThreshold, rawThreshold: settings.RawThreshold);
                 _engine.WindowScored += OnWindowScored;
 
                 _detector = new DragSessionDetector(settings.BlockSeconds, settings.ZThreshold,
@@ -318,6 +319,8 @@ public sealed class DragMonitorService : IHostedService, IDisposable
                 _audio.Start();
 
                 _logger.LogInformation("[拖堂检测] 开始检测，目标老师 {Name}，设备 {Device}", profile.Name, _audio.DeviceName);
+                // 立刻清掉上一节的展示，避免课间前 20 秒挂着急上一节的数字让用户误反馈
+                RaiseWidgetState();
             }
             catch (Exception ex)
             {
@@ -389,51 +392,57 @@ public sealed class DragMonitorService : IHostedService, IDisposable
 
     private void EndSessionInternal(string reason)
     {
-        if (_detector == null && _audio == null && _engine == null) return;
-
-        try
+        // 宿主事件、定时器和用户反馈可能来自不同线程，结束流程必须串行化：
+        // 重复 StopSession / 两个线程同时写同一个 background 临时文件都会出问题。
+        // lock 可重入，StartSession / OnTimer / SubmitFeedback 已经持锁调用时不会自锁。
+        lock (_sync)
         {
-            if (_audio != null)
-            {
-                _audio.SamplesAvailable -= OnSamplesAvailable;
-                _audio.Dispose();
-                _audio = null;
-            }
+            if (_detector == null && _audio == null && _engine == null) return;
 
-            if (_engine != null)
-            {
-                _engine.WindowScored -= OnWindowScored;
-                _engine.Dispose();
-                _engine = null;
-            }
-
-            if (_detector is { IsActive: true })
-            {
-                var result = _detector.StopSession();
-                LastResult = result;
-                PersistResult(result);
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "[拖堂检测] 结束会话失败");
-        }
-        finally
-        {
-            _lastTeacherName = _profile?.Name ?? _lastTeacherName;
-            _lastSubjectName = string.IsNullOrEmpty(_subjectName) ? _lastSubjectName : _subjectName;
-            _detector = null;
-            _profile = null;
             try
             {
-                if (_backgroundId.Length > 0) _background.Save(BackgroundPath(_backgroundId));
+                if (_audio != null)
+                {
+                    _audio.SamplesAvailable -= OnSamplesAvailable;
+                    _audio.Dispose();
+                    _audio = null;
+                }
+
+                if (_engine != null)
+                {
+                    _engine.WindowScored -= OnWindowScored;
+                    _engine.Dispose();
+                    _engine = null;
+                }
+
+                if (_detector is { IsActive: true })
+                {
+                    var result = _detector.StopSession();
+                    LastResult = result;
+                    PersistResult(result);
+                }
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "[拖堂检测] 保存背景集失败");
+                _logger.LogError(ex, "[拖堂检测] 结束会话失败");
             }
-            _logger.LogInformation("[拖堂检测] 会话结束：{Reason}", reason);
-            RaiseWidgetState();
+            finally
+            {
+                _lastTeacherName = _profile?.Name ?? _lastTeacherName;
+                _lastSubjectName = string.IsNullOrEmpty(_subjectName) ? _lastSubjectName : _subjectName;
+                _detector = null;
+                _profile = null;
+                try
+                {
+                    if (_backgroundId.Length > 0) _background.Save(BackgroundPath(_backgroundId));
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "[拖堂检测] 保存背景集失败");
+                }
+                _logger.LogInformation("[拖堂检测] 会话结束：{Reason}", reason);
+                RaiseWidgetState();
+            }
         }
     }
 
@@ -489,9 +498,14 @@ public sealed class DragMonitorService : IHostedService, IDisposable
             if (bySubject != null) return bySubject;
         }
 
-        return profiles.FirstOrDefault(p =>
-                   string.Equals(p.Id, settings.TargetTeacherId, StringComparison.OrdinalIgnoreCase))
-               ?? profiles[0];
+        var configured = profiles.FirstOrDefault(p =>
+            string.Equals(p.Id, settings.TargetTeacherId, StringComparison.OrdinalIgnoreCase));
+        if (configured != null) return configured;
+
+        // 静默回退到排序首个档案会让人误以为认的是目标老师，至少留下痕迹便于排查
+        _logger.LogWarning("[拖堂检测] 目标老师档案「{Id}」不存在或未设置，回退到「{Fallback}」",
+            settings.TargetTeacherId, profiles[0].Id);
+        return profiles[0];
     }
 
     private static string FormatDuration(double seconds)

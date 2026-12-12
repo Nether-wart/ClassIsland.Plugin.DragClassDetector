@@ -152,13 +152,17 @@ public sealed class EnrollmentService
 
         // 2) 自洽选段：录音开头常常是课前课间噪声，只按语音占比会选到学生说话。
         //    这里迭代收敛到彼此最相似的一组片段，等价于选出属于同一个人的声音。
-        var chosen = Enumerable.Range(0, scored.Count).ToList();
+        //    每轮都必须在**全部候选**里重排：只在上一轮选中的子集里重排的话，
+        //    第一次取出的 top-k 就固定了，后续轮次是空转，无法把更相似的候选换进来。
+        var all = Enumerable.Range(0, scored.Count).ToList();
+        var chosen = all;
         for (var iteration = 0; iteration < 4; iteration++)
         {
+            if (chosen.Count <= 1) break;
             var center = Mean(chosen.Select(i => scored[i].Embedding).ToList());
-            chosen = chosen
+            chosen = all
                 .OrderByDescending(i => Cosine(scored[i].Embedding, center))
-                .Take(Math.Min(clipCount, chosen.Count))
+                .Take(Math.Min(clipCount, all.Count))
                 .ToList();
         }
         chosen.Sort();

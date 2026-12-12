@@ -37,15 +37,18 @@ public static class ReplayRunner
         TeacherProfile profile,
         IEnumerable<float[]> cohortClips,
         int capacity = 8000,
-        int minCount = 500)
+        int minCount = 500,
+        double zThreshold = 3.5,
+        double rawThreshold = 0.6)
     {
         var background = new BackgroundModel(capacity, minCount);
 
-        using var engine = new RecognitionEngine(vadModelPath, speakerModelPath, profile, null);
+        using var engine = new RecognitionEngine(vadModelPath, speakerModelPath, profile, null,
+            zThreshold: zThreshold, rawThreshold: rawThreshold);
         engine.WindowScored += score =>
         {
             // 只吸收“不像目标老师”的窗口，避免被目标老师自己的声音污染背景集
-            var isTarget = score.HasZ ? score.Z >= 3.5 : score.RawCosine >= 0.6;
+            var isTarget = score.HasZ ? score.Z >= zThreshold : score.RawCosine >= rawThreshold;
             if (isTarget) return;
             if (engine.LastEmbedding is { Length: > 0 } e) background.Add(e);
         };
@@ -75,7 +78,8 @@ public static class ReplayRunner
         string speakerModelPath,
         BackgroundModel? background = null)
     {
-        using var engine = new RecognitionEngine(vadModelPath, speakerModelPath, profile, background);
+        using var engine = new RecognitionEngine(vadModelPath, speakerModelPath, profile, background,
+            zThreshold: settings.ZThreshold, rawThreshold: settings.RawThreshold);
         var detector = new DragSessionDetector(settings.BlockSeconds, settings.ZThreshold,
             settings.MinConsecutiveBlocks, settings.RawThreshold);
 
