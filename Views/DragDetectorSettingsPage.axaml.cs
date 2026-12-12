@@ -468,13 +468,22 @@ public partial class DragDetectorSettingsPage : SettingsPageBase
             SettingsStore.Save();
         }
 
-        // 同步历史记录与检测服务的内存状态（背景集缓存、进行中的会话），避免排行榜分裂或背景集写回旧文件
+        // 先同步检测服务的内存状态（背景集缓存、进行中的会话），再同步历史记录；
+        // 两者分开处理，避免数据库写入失败时会话仍持有旧 ID，把数据写回旧名下
+        try
+        {
+            ClassIsland.Shared.IAppHost.TryGetService<Host.DragMonitorService>()?
+                .HandleProfileRenamed(entry.Id, newId, newName, newSubject);
+        }
+        catch
+        {
+            // 同步失败不影响重命名本身
+        }
+
         try
         {
             ClassIsland.Shared.IAppHost.TryGetService<Storage.DragDatabase>()?
                 .RenameTeacher(entry.Id, newId, newName);
-            ClassIsland.Shared.IAppHost.TryGetService<Host.DragMonitorService>()?
-                .HandleProfileRenamed(entry.Id, newId, newName, newSubject);
         }
         catch
         {

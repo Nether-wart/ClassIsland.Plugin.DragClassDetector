@@ -149,8 +149,9 @@ public sealed class RecognitionEngine : IDisposable
             }
         }
 
-        // 事件在锁外触发：订阅方（判定、组件的提醒）可能耗时，不应阻塞 Dispose
-        if (scored == null) return;
+        // 事件在锁外触发：订阅方（判定、组件的提醒）可能耗时，不应阻塞 Dispose。
+        // 离开锁之后引擎可能已被释放、会话已被替换，旧会话时间轴上的得分不能再用
+        if (scored == null || _disposed) return;
         foreach (var score in scored) WindowScored?.Invoke(score);
     }
 

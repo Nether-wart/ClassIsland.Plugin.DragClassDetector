@@ -4,7 +4,6 @@ using Avalonia.Interactivity;
 using ClassIsland.Core.Abstractions.Controls;
 using ClassIsland.Core.Attributes;
 using ClassIsland.Plugin.DragClassDetector.Host;
-using ClassIsland.Plugin.DragClassDetector.Settings;
 using ClassIsland.Plugin.DragClassDetector.Storage;
 using ClassIsland.Shared;
 
@@ -87,10 +86,9 @@ public partial class DragRankingPage : SettingsPageBase
             scoreText += $"\n上一节课：拖堂 {(int)result.DragSeconds / 60} 分 {(int)result.DragSeconds % 60} 秒";
         }
 
-        var minCount = SettingsStore.Current.BackgroundMinCount;
-        var count = monitor.BackgroundCount;
-        ScoreText.Text = $"背景集：{count} 条" +
-                         (count < minCount ? $"（不足 {minCount} 条，暂用原始余弦判定）" : "（已启用归一化）") +
+        // 以检测服务实际使用的背景集为准：缓存中的背景集保留的是加载时的阈值，可能与当前设置不同
+        ScoreText.Text = $"背景集：{monitor.BackgroundCount} 条" +
+                         (monitor.IsBackgroundReady ? "（已启用归一化）" : "（条数不足，暂用原始余弦判定）") +
                          $"\n{scoreText}";
     }
 

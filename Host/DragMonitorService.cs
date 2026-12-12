@@ -63,6 +63,21 @@ public sealed class DragMonitorService : IHostedService, IDisposable
         }
     }
 
+    /// <summary>
+    /// 检测当前实际是否启用归一化。背景集缓存保留的是加载时的最少条数，
+    /// 运行中修改设置后可能与 SettingsStore 里的值不同，因此不能拿当前设置直接判断。
+    /// </summary>
+    public bool IsBackgroundReady
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _backgroundId.Length > 0 ? _background.IsReady : BackgroundCount > 0;
+            }
+        }
+    }
+
     /// <summary>是否正在检测。</summary>
     public bool IsRunning => _detector is { IsActive: true };
 
