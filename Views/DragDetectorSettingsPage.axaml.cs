@@ -468,14 +468,17 @@ public partial class DragDetectorSettingsPage : SettingsPageBase
             SettingsStore.Save();
         }
 
-        // 同步历史记录中的老师名，避免排行榜分裂
+        // 同步历史记录与检测服务的内存状态（背景集缓存、进行中的会话），避免排行榜分裂或背景集写回旧文件
         try
         {
-            ClassIsland.Shared.IAppHost.TryGetService<Storage.DragDatabase>()?.RenameTeacher(entry.Id, newName);
+            ClassIsland.Shared.IAppHost.TryGetService<Storage.DragDatabase>()?
+                .RenameTeacher(entry.Id, newId, newName);
+            ClassIsland.Shared.IAppHost.TryGetService<Host.DragMonitorService>()?
+                .HandleProfileRenamed(entry.Id, newId, newName, newSubject);
         }
         catch
         {
-            // 历史记录同步失败不影响重命名本身
+            // 同步失败不影响重命名本身
         }
 
         RecordStatusText.Text = $"已重命名：{entry.Name} → {newName}" +
@@ -523,6 +526,17 @@ public partial class DragDetectorSettingsPage : SettingsPageBase
         {
             settings.TargetTeacherId = "";
             SettingsStore.Save();
+        }
+
+        // 清理检测服务里的背景集缓存；若正在用该档案检测，会先结束会话并阻止背景集回写
+        try
+        {
+            ClassIsland.Shared.IAppHost.TryGetService<Host.DragMonitorService>()?
+                .HandleProfileDeleted(entry.Id);
+        }
+        catch
+        {
+            // 清理失败不影响档案删除
         }
 
         RecordStatusText.Text = $"已移除档案：{entry.Name}";

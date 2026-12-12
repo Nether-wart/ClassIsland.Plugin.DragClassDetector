@@ -79,16 +79,18 @@ public sealed class DragDatabase(string path)
         return Convert.ToInt64(command.ExecuteScalar());
     }
 
-    /// <summary>档案重命名后同步历史记录里的老师名，避免排行榜分裂。</summary>
-    public void RenameTeacher(string teacherId, string newName)
+    /// <summary>档案重命名后同步历史记录里的老师名与 ID，避免排行榜分裂、后续再改名时漏掉旧记录。</summary>
+    public void RenameTeacher(string oldTeacherId, string newTeacherId, string newName)
     {
-        if (string.IsNullOrWhiteSpace(teacherId)) return;
+        if (string.IsNullOrWhiteSpace(oldTeacherId)) return;
         using var connection = new SqliteConnection(ConnectionString);
         connection.Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "UPDATE drag_sessions SET teacher_name = $name WHERE teacher_id = $id;";
+        command.CommandText =
+            "UPDATE drag_sessions SET teacher_id = $newId, teacher_name = $name WHERE teacher_id = $oldId;";
+        command.Parameters.AddWithValue("$newId", newTeacherId);
         command.Parameters.AddWithValue("$name", newName);
-        command.Parameters.AddWithValue("$id", teacherId);
+        command.Parameters.AddWithValue("$oldId", oldTeacherId);
         command.ExecuteNonQuery();
     }
 

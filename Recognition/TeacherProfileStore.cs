@@ -64,6 +64,7 @@ public static class TeacherProfileStore
         try
         {
             File.Delete(path);
+            DeleteBackground(id);
             return true;
         }
         catch (Exception ex)
@@ -119,6 +120,9 @@ public static class TeacherProfileStore
             if (!string.Equals(targetId, oldId, StringComparison.Ordinal) && File.Exists(oldPath))
                 File.Delete(oldPath);
 
+            // 背景集文件名带档案 ID，改名后必须一起迁移，否则累积的 AS-norm 样本会丢失并留下孤儿文件
+            MigrateBackground(oldId, targetId);
+
             newId = targetId;
             return true;
         }
@@ -126,6 +130,37 @@ public static class TeacherProfileStore
         {
             error = ex.Message;
             return false;
+        }
+    }
+
+    /// <summary>档案改名后迁移背景集文件；目标位置若残留孤儿文件，以当前档案的背景集为准。</summary>
+    public static void MigrateBackground(string oldId, string newId)
+    {
+        if (string.Equals(oldId, newId, StringComparison.OrdinalIgnoreCase)) return;
+
+        try
+        {
+            var oldPath = PluginState.BackgroundPath(oldId);
+            if (!File.Exists(oldPath)) return;
+            File.Move(oldPath, PluginState.BackgroundPath(newId), overwrite: true);
+        }
+        catch
+        {
+            // 迁移失败不影响重命名本身；下次会话会按空背景集重新累积
+        }
+    }
+
+    /// <summary>删除档案对应的背景集文件（文件不存在时忽略）。</summary>
+    public static void DeleteBackground(string id)
+    {
+        try
+        {
+            var path = PluginState.BackgroundPath(id);
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch
+        {
+            // 清理失败不影响档案删除；残留文件会在下次同名档案建立时被覆盖或沿用
         }
     }
 }

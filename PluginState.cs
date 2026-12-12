@@ -64,6 +64,13 @@ public static class PluginState
 
     public static string SettingsPath => Path.Combine(ConfigFolder, "settings.json");
 
+    /// <summary>某位老师的 AS-norm 背景集文件，随档案一起改名/删除。</summary>
+    public static string BackgroundPath(string teacherId) =>
+        Path.Combine(ConfigFolder, $"background_{teacherId}.bin");
+
+    /// <summary>旧版全局背景集（升级前的单文件），仅作冷启动种子。</summary>
+    public static string LegacyBackgroundPath => Path.Combine(ConfigFolder, "background.bin");
+
     private static bool HasModels(string folder) =>
         File.Exists(Path.Combine(folder, VadModelFileName)) &&
         File.Exists(Path.Combine(folder, SpeakerModelFileName));

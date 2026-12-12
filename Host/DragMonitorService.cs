@@ -194,6 +194,60 @@ public sealed class DragMonitorService : IHostedService, IDisposable
         }
     }
 
+    /// <summary>
+    /// 档案重命名后同步内存状态：背景集缓存改用新 ID 作为键；若正在用该档案检测，
+    /// 连同会话的目标老师一起更新，否则结束时会按旧 ID 把背景集写回已改名的文件。
+    /// </summary>
+    public void HandleProfileRenamed(string oldId, string newId, string newName, string newSubject)
+    {
+        if (string.IsNullOrWhiteSpace(oldId) || string.IsNullOrWhiteSpace(newId)) return;
+
+        lock (_sync)
+        {
+            if (!string.Equals(oldId, newId, StringComparison.Ordinal)
+                && _backgrounds.Remove(oldId, out var model))
+                _backgrounds[newId] = model;
+
+            if (!string.Equals(_backgroundId, oldId, StringComparison.OrdinalIgnoreCase)) return;
+
+            _backgroundId = newId;
+            if (_profile != null)
+            {
+                _profile.Id = newId;
+                _profile.Name = newName;
+                _profile.Subject = newSubject;
+            }
+            _lastTeacherId = newId;
+            _lastTeacherName = newName;
+
+            // 改名瞬间可能正好有会话结束、按旧路径把背景集写了回去：在锁内再迁移一次兜底
+            TeacherProfileStore.MigrateBackground(oldId, newId);
+            RaiseWidgetState();
+        }
+    }
+
+    /// <summary>
+    /// 档案删除后清理背景集缓存。若该档案正在检测，先清掉 _backgroundId 再结束会话，
+    /// 避免结束流程把背景集重新写回刚被删除的文件。
+    /// </summary>
+    public void HandleProfileDeleted(string teacherId)
+    {
+        if (string.IsNullOrWhiteSpace(teacherId)) return;
+
+        lock (_sync)
+        {
+            _backgrounds.Remove(teacherId);
+
+            if (!string.Equals(_backgroundId, teacherId, StringComparison.OrdinalIgnoreCase)) return;
+
+            _backgroundId = "";
+            EndSessionInternal("档案已删除");
+
+            // 若档案删除与会话结束并发，结束流程可能已把背景集写回；锁内再清理一次
+            TeacherProfileStore.DeleteBackground(teacherId);
+        }
+    }
+
     public Task StartAsync(CancellationToken cancellationToken)
     {
         PluginState.EnsureFolders();
@@ -226,11 +280,6 @@ public sealed class DragMonitorService : IHostedService, IDisposable
         return Task.CompletedTask;
     }
 
-    private static string BackgroundPath(string teacherId) =>
-        Path.Combine(PluginState.ConfigFolder, $"background_{teacherId}.bin");
-
-    private static string LegacyBackgroundPath => Path.Combine(PluginState.ConfigFolder, "background.bin");
-
     /// <summary>
     /// 取某位老师的背景集：首次访问时从磁盘加载。没有专属文件时退用旧版的全局背景集做种子，
     /// 避免升级后已累积的上千条嵌入丢失、精度暂时回退。
@@ -243,15 +292,15 @@ public sealed class DragMonitorService : IHostedService, IDisposable
 
         var settings = SettingsStore.Current;
         model = new BackgroundModel(settings.BackgroundCapacity, settings.BackgroundMinCount);
-        var path = BackgroundPath(teacherId);
+        var path = PluginState.BackgroundPath(teacherId);
         if (File.Exists(path))
         {
             model.Load(path);
         }
-        else if (File.Exists(LegacyBackgroundPath))
+        else if (File.Exists(PluginState.LegacyBackgroundPath))
         {
             // 旧版全局集可能含其他老师的声音，只当冷启动种子；新样本只进各自档案集，会逐渐稀释
-            model.Load(LegacyBackgroundPath);
+            model.Load(PluginState.LegacyBackgroundPath);
         }
 
         _backgrounds[teacherId] = model;
@@ -434,7 +483,7 @@ public sealed class DragMonitorService : IHostedService, IDisposable
                 _profile = null;
                 try
                 {
-                    if (_backgroundId.Length > 0) _background.Save(BackgroundPath(_backgroundId));
+                    if (_backgroundId.Length > 0) _background.Save(PluginState.BackgroundPath(_backgroundId));
                 }
                 catch (Exception ex)
                 {
