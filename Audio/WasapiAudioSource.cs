@@ -7,7 +7,7 @@ namespace ClassIsland.Plugin.DragClassDetector.Audio;
 /// <summary>
 /// 从指定 WASAPI 采集设备读取音频，统一转换为 16kHz 单声道 float 并回调。
 /// </summary>
-public sealed class WasapiAudioSource : IDisposable
+public sealed class WasapiAudioSource : IAudioSource
 {
     /// <summary>识别模型要求的采样率。</summary>
     public const int TargetSampleRate = 16000;

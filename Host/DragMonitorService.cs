@@ -24,7 +24,7 @@ public sealed class DragMonitorService : IHostedService, IDisposable
 
     private readonly object _sync = new();
 
-    private WasapiAudioSource? _audio;
+    private IAudioSource? _audio;
     private RecognitionEngine? _engine;
     private DragSessionDetector? _detector;
     private Timer? _timer;
@@ -282,6 +282,14 @@ public sealed class DragMonitorService : IHostedService, IDisposable
 
         _logger.LogInformation("[拖堂检测] 服务已启动，背景集 {Count} 条（{Profiles} 个档案）",
             BackgroundCount, _backgrounds.Count);
+
+        // 验证模式：不等真实课表，启动即用测试音频跑一节
+        if (Environment.GetEnvironmentVariable("DRAGCLASS_TEST_AUDIO_FILE") is { Length: > 0 } testFile)
+        {
+            _logger.LogInformation("[拖堂检测] 测试模式：以 {File} 作为麦克风输入", testFile);
+            StartSession(SettingsStore.Current);
+        }
+
         return Task.CompletedTask;
     }
 
@@ -320,6 +328,22 @@ public sealed class DragMonitorService : IHostedService, IDisposable
 
         _backgrounds[teacherId] = model;
         return model;
+    }
+
+    /// <summary>
+    /// 选择音频输入源。设置了 <c>DRAGCLASS_TEST_AUDIO_FILE</c> 时改用文件回放，
+    /// 用于在没有可控麦克风输入的环境里验证完整检测流程；正式运行仍然是 WASAPI 采集。
+    /// </summary>
+    private IAudioSource CreateAudioSource(DragDetectorSettings settings)
+    {
+        if (Environment.GetEnvironmentVariable("DRAGCLASS_TEST_AUDIO_FILE") is { Length: > 0 } path)
+        {
+            var replay = new ReplayAudioSource(path, settings.InputGain);
+            replay.Completed += () => EndSessionInternal("测试音频结束");
+            return replay;
+        }
+
+        return new WasapiAudioSource(settings.MicrophoneDeviceId, settings.InputGain);
     }
 
     private void OnBreakingTime(object? sender, EventArgs e)
@@ -377,7 +401,7 @@ public sealed class DragMonitorService : IHostedService, IDisposable
                     settings.MinConsecutiveBlocks, settings.RawThreshold);
                 _detector.StartSession(DateTime.Now, 0);
 
-                _audio = new WasapiAudioSource(settings.MicrophoneDeviceId, settings.InputGain);
+                _audio = CreateAudioSource(settings);
                 _audio.SamplesAvailable += OnSamplesAvailable;
                 _audio.Failed += ex => _logger.LogError(ex, "[拖堂检测] 采集失败");
                 _audio.Start();

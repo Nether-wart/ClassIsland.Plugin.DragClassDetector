@@ -116,6 +116,10 @@ dotnet publish -c Release -p:CreateCipx=true
 
 产物与 MD5 校验信息输出到项目目录下的 `cipx/`。构建时会自动把 NAudio / sherpa-onnx / SQLite 的原生库裁剪到 win-x64。
 
+验证用的文件音频源：设置环境变量 `DRAGCLASS_TEST_AUDIO_FILE=<音频路径>` 后，插件会跳过 WASAPI，
+把该文件按实时速度当作麦克风输入，并在启动时立即开始一节检测（音频播完即结束），
+用于在没有可控麦克风的环境里跑通整条管线。正式运行不受影响。
+
 > 历史说明：早期版本用 `ProjectReference` 引用本体源码里的 SDK 项目，那时 `ClassIsland.Core` 只在 Debug 配置下引用 `Avalonia.Diagnostics`，Debug 构建的 XAML 会带上 `attachDevTools` 钩子，装到正式发布版 ClassIsland 上会报 `Could not load file or assembly 'Avalonia.Diagnostics'`，因此曾强制要求 Release 打包。改用 SDK NuGet 包后已无此限制（Debug 构建的 deps.json 和生成的 XAML 代码都不再出现该程序集），发布仍建议用 Release。
 
 ## 已知限制
