@@ -95,21 +95,19 @@ AS-norm 背景集按老师档案分开保存为 `background_<档案ID>.bin`，�
 
 设置页的「预览小组件效果」可用假数据走一遍完整交互（预览模式不写数据库、不写反馈）。
 
-## 打包注意事项
+## 开发环境与打包
 
-**必须用 Release 配置打包**：
+插件通过 NuGet 包 `ClassIsland.PluginSdk` 引用宿主 API（版本由 csproj 的 `ClassIslandPluginSdkVersion` 固定），**不需要克隆 ClassIsland 本体源码**即可编译。按[官方开发文档](https://docs.classisland.tech/dev/get-started/development-plugins.html)克隆并构建本体只是为了运行和调试插件。包上的 `ExcludeAssets="runtime; native"` 保证宿主提供的 `ClassIsland.Core` / Avalonia 等程序集不会复制进插件目录，否则插件 ALC 会加载第二份 Core 导致类型标识不一致、入口扫描失败；SDK 包会自动导入 `CreateCipx` 打包目标。
+
+一键打包（推荐，插件 SDK 1.6.0.5+）：
 
 ```powershell
-dotnet build ClassIsland.Plugin.DragClassDetector/ClassIsland.Plugin.DragClassDetector.csproj -c Release
+dotnet publish -c Release -p:CreateCipx=true
 ```
 
-原因：`ClassIsland.Core` 只在 **Debug** 配置下引用 `Avalonia.Diagnostics`（宿主用它提供 DevTools）。Debug 构建的插件在 XAML 编译期会带上 `attachDevTools` 钩子，生成的 `InitializeComponent(bool loadXaml, bool attachDevTools)` 会在运行时尝试加载该程序集。而 ClassIsland 的**正式发布版都不含 `Avalonia.Diagnostics`**，于是插件一开窗口就报：
+产物与 MD5 校验信息输出到项目目录下的 `cipx/`。构建时会自动把 NAudio / sherpa-onnx / SQLite 的原生库裁剪到 win-x64。
 
-```
-System.IO.FileNotFoundException: Could not load file or assembly 'Avalonia.Diagnostics'
-```
-
-Release 构建不会引用它（deps.json 与程序集引用表里都不再出现），因此可以装到任意版本的 ClassIsland 上。
+> 历史说明：早期版本用 `ProjectReference` 引用本体源码里的 SDK 项目，那时 `ClassIsland.Core` 只在 Debug 配置下引用 `Avalonia.Diagnostics`，Debug 构建的 XAML 会带上 `attachDevTools` 钩子，装到正式发布版 ClassIsland 上会报 `Could not load file or assembly 'Avalonia.Diagnostics'`，因此曾强制要求 Release 打包。改用 SDK NuGet 包后已无此限制（Debug 构建的 deps.json 和生成的 XAML 代码都不再出现该程序集），发布仍建议用 Release。
 
 ## 已知限制
 
