@@ -56,6 +56,11 @@
          宿主提供的程序集已由上面的 ExcludeAssets 排除，无需再手工删除副本。
          整目录删除（而非只删文件）可避免空目录被打进 .cipx。 -->
     <Target Name="PrunePluginOutput" AfterTargets="Build" BeforeTargets="CreateCipx">
+        <!-- 上一次 dotnet publish 的整套发布产物会落在 $(OutputPath)publish，里面有全平台原生库
+             （约 300MB）和一份重复的模型。CreateCipx 会把 $(OutputPath) 整个打包，
+             不清掉的话 .cipx 会从 ~40MB 涨到 ~160MB。publish 在 Build 之后才写入，
+             所以这里删的是上一次的残留，本次发布产物仍然完整。 -->
+        <RemoveDir Directories="$(OutputPath)publish" />
         <PropertyGroup>
             <_RuntimesRoot>$([System.IO.Path]::Combine('$(OutputPath)', 'runtimes'))</_RuntimesRoot>
         </PropertyGroup>
@@ -64,7 +69,21 @@
                                   Exclude="$([System.IO.Path]::Combine('$(_RuntimesRoot)', 'win-x64'))" />
         </ItemGroup>
         <RemoveDir Directories="@(PlatformDirsToDelete)" />
-        <Message Text="已裁剪插件输出：移除非 win-x64 原生库" Importance="high" />
+        <Message Text="已裁剪插件输出：移除非 win-x64 原生库与上一次的 publish 目录" Importance="high" />
+    </Target>
+
+    <!-- dotnet publish 的产物是 $(OutputPath)publish，同样带着全平台原生库（约 300MB）。
+         默认发布路径不是插件加载目录，但保留一份和 .cipx 内容一致的 40MB 目录更不容易被误用。 -->
+    <Target Name="PrunePublishOutput" AfterTargets="Publish">
+        <PropertyGroup>
+            <_PublishRuntimesRoot>$([System.IO.Path]::Combine('$(PublishDir)', 'runtimes'))</_PublishRuntimesRoot>
+        </PropertyGroup>
+        <ItemGroup Condition="Exists('$(_PublishRuntimesRoot)')">
+            <PublishPlatformDirsToDelete Include="$([System.IO.Directory]::GetDirectories('$(_PublishRuntimesRoot)'))"
+                                         Exclude="$([System.IO.Path]::Combine('$(_PublishRuntimesRoot)', 'win-x64'))" />
+        </ItemGroup>
+        <RemoveDir Directories="@(PublishPlatformDirsToDelete)" />
+        <Message Text="已裁剪发布输出：移除非 win-x64 原生库" Importance="high" />
     </Target>
 
 </Project>

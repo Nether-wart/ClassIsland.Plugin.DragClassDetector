@@ -202,7 +202,9 @@ AS-norm 归一化 ── 背景集 ≥ 500 条时输出 z 分数，否则用原�
 dotnet publish -c Release -p:CreateCipx=true
 ```
 
-产物与 MD5 校验信息输出到项目目录下的 `cipx/`。构建时会自动把 NAudio / sherpa-onnx / SQLite 的原生库裁剪到 win-x64。
+产物与 MD5 校验信息输出到项目目录下的 `cipx/`（约 35MB）。构建时会自动把 NAudio / sherpa-onnx / SQLite 的原生库裁剪到 win-x64，
+并删除上一次 `dotnet publish` 留在输出目录里的 `publish/` 子目录 —— 它包含全平台原生库和一份重复的模型，
+不清理会被 `CreateCipx` 一并打包，让 `.cipx` 从 35MB 涨到 160MB。发布产物本身也会做同样的 win-x64 裁剪。
 
 开发与验证用的环境变量：
 
